@@ -32,6 +32,35 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify shipped Atlas plugin manifests (post-build)
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          case "$RELEASE_TAG" in v?*) ;; *) exit 1 ;; esac
+          version="${RELEASE_TAG#v}"
+          test "$version" != "0.0.0"
+          for os in darwin linux; do
+            for arch in amd64 arm64; do
+              archive="dist/workflow-plugin-atlas-migrate-${os}-${arch}.tar.gz"
+              if ! tar -xOzf "$archive" plugin.json | jq -e -s --arg version "$version" --arg tag "$RELEASE_TAG" '
+                length == 1 and (.[0] |
+                  .name == "workflow-plugin-atlas-migrate"
+                  and .version == $version
+                  and (.downloads | type == "array" and length == 4)
+                  and ([.downloads[] | [.os, .arch]] | sort) ==
+                    [["darwin","amd64"],["darwin","arm64"],
+                     ["linux","amd64"],["linux","arm64"]]
+                  and all(.downloads[];
+                    .url == ("https://github.com/GoCodeAlone/workflow-plugin-migrations/releases/download/"
+                      + $tag + "/workflow-plugin-atlas-migrate-"
+                      + .os + "-" + .arch + ".tar.gz")))
+              ' >/dev/null; then
+                echo "::error::Atlas plugin manifest does not match the tagged release in $archive" >&2
+                exit 1
+              fi
+            done
+          done
       # workflow#765: runtime truth-check via plugin verify-capabilities.
       - name: Verify capabilities (runtime truth-check)
         run: |
