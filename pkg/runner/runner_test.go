@@ -22,6 +22,7 @@ import (
 	"github.com/GoCodeAlone/workflow-plugin-migrations/pkg/testharness"
 	"github.com/GoCodeAlone/workflow/interfaces"
 	"github.com/golang-migrate/migrate/v4/database"
+	"github.com/jackc/pgx/v5"
 )
 
 type recordingDriver struct {
@@ -236,6 +237,46 @@ func TestRunnerErrorsAreBoundedRedactedAndPreserveIdentity(t *testing.T) {
 	}
 	if out.Len() != 0 || diagnostics.Len() == 0 {
 		t.Fatal("error IO was not isolated")
+	}
+}
+
+func TestRunnerRedactsLibpqURIQueryPassword(t *testing.T) {
+	// In-process parser and recording driver only: no connection or real secret.
+	for _, setting := range os.Environ() {
+		name, _, _ := strings.Cut(setting, "=")
+		if strings.HasPrefix(name, "PG") {
+			t.Setenv(name, "")
+		}
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	const dsn = "postgres://runner@example.invalid/db?password=fixture+plus%20and%2B%26%3D%25&sslmode=disable"
+	const secret = "fixture+plus and+&=%"
+	config, err := pgx.ParseConfig(dsn)
+	if err != nil || config.Password != secret {
+		t.Fatal("unexpected libpq URI password interpretation")
+	}
+	forms := []string{dsn, secret, url.QueryEscape(secret), url.PathEscape(secret)}
+	sentinel := errors.New("driver denied")
+	native := &recordingDriver{err: fmt.Errorf("%w: %s", sentinel, strings.Join(forms, " "))}
+	reg := driver.NewRegistry()
+	reg.MustRegister(native)
+	var output, diagnostics bytes.Buffer
+	r, err := runner.New(reg, native.Name(), &output, &diagnostics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.Up(context.Background(), driver.Request{DSN: dsn, Source: driver.Source{Dir: t.TempDir()}})
+	if !errors.Is(err, sentinel) || output.Len() != 0 || diagnostics.Len() == 0 {
+		t.Fatal("runner did not preserve isolated error identity")
+	}
+	for _, text := range []string{err.Error(), diagnostics.String()} {
+		for _, form := range forms {
+			if strings.Contains(text, form) {
+				t.Fatal("diagnostic leaked a URI password spelling")
+			}
+		}
 	}
 }
 

@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Upgrade pgx from v5.10.0 to v5.14.1 for upstream security fixes. The
+  PostgreSQL support floor is now 15; native CI targets 16. PostgreSQL URI
+  query `+` is literal (encode spaces as `%20`); implicit-system-root
+  `verify-ca` now validates the server host name. See [installation
+  compatibility](README.md#install).
+
 - Native golang-migrate operations propagate caller cancellation through
   connection establishment, SQL, and advisory-lock waits. PostgreSQL receives a
   cancel request; failed initialization closes its reserved connection.

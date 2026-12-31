@@ -6,6 +6,15 @@ Database migration plugin for the workflow engine: golang-migrate + goose + atla
 
 ## Install
 
+The pgx v5.14.1 driver supports PostgreSQL 15 and newer. The native integration
+CI targets PostgreSQL 16; upgrade any PostgreSQL 14 databases before adopting
+this release. The Go minimum remains 1.26.5.
+
+PostgreSQL connection URIs use libpq percent-encoding semantics: a literal
+`+` in a query parameter is not a space (encode spaces as `%20`). With pgx,
+`sslmode=verify-ca` without an explicitly configured root CA now also verifies
+the server host name. Do not weaken TLS to work around host name validation.
+
 ```sh
 wfctl plugin install workflow-plugin-migrations
 ```
