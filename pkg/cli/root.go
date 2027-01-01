@@ -61,7 +61,7 @@ func newRoot(registry *driver.Registry) *cobra.Command {
 		newRepairDirtyCmd(),
 		newValidateUpgradeCmd(),
 		newLintCmd(),
-		newTestCmd(),
+		newTestCmd(registry),
 		newTenantEnsureCmd(),
 	)
 	return root
