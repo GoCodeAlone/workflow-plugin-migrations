@@ -4,6 +4,7 @@ package goose
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -81,23 +82,50 @@ func (d *Driver) Down(ctx context.Context, req interfaces.MigrationRequest) (int
 		return interfaces.MigrationResult{}, err
 	}
 
-	var reverted []string
+	var result interfaces.MigrationResult
 	for i := 0; i < steps; i++ {
 		res, err := provider.Down(ctx)
-		if err != nil {
-			// No more migrations to roll back.
+		// The pinned provider returns this exact sentinel only after a
+		// successful empty rollback census and cleanup. No other error is
+		// evidence that there are no more migrations.
+		if err == goose.ErrNoNextVersion {
 			break
 		}
-		if res != nil && res.Source != nil {
-			reverted = append(reverted, fmt.Sprintf("%d", res.Source.Version))
+		if err == nil {
+			switch {
+			case res == nil || res.Source == nil || res.Source.Version <= 0:
+				err = errors.New("invalid rollback receipt")
+			case res.Error != nil:
+				err = res.Error
+			}
 		}
+		if err != nil {
+			result.DurationMs = time.Since(start).Milliseconds()
+			return result, &rollbackError{
+				confirmed: len(result.Applied),
+				cause:     errors.Join(err, ctx.Err()),
+			}
+		}
+		result.Applied = append(result.Applied, fmt.Sprintf("%d", res.Source.Version))
 	}
 
-	return interfaces.MigrationResult{
-		Applied:    reverted,
-		DurationMs: time.Since(start).Milliseconds(),
-	}, nil
+	result.DurationMs = time.Since(start).Milliseconds()
+	return result, nil
 }
+
+// rollbackError retains the cause for errors.Is/As without rendering provider
+// SQL or credentials in the ordinary error text. A failure can occur after
+// earlier rolls succeeded; the result records only those confirmed returns.
+type rollbackError struct {
+	confirmed int
+	cause     error
+}
+
+func (e *rollbackError) Error() string {
+	return fmt.Sprintf("goose down: rollback incomplete after %d confirmed migration(s); inspect database state before retry", e.confirmed)
+}
+
+func (e *rollbackError) Unwrap() error { return e.cause }
 
 // Status returns the current migration state.
 func (d *Driver) Status(ctx context.Context, req interfaces.MigrationRequest) (interfaces.MigrationStatus, error) {
